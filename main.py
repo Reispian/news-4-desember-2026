@@ -1,89 +1,72 @@
 #!/usr/bin/env python3
-"""Kirim gambar berita 4 Desember 2026.
+"""Sable Meridian — salin gambar berita 4 Desember 2026 ke folder output.
 
-Gambarnya ("Sable Meridian" versi 4 Desember: satu gambar yang merangkum
-berita dunia hari Jumat 4 Desember 2026) sudah ada di repo ini sebagai
-entry.png. Program ini hanya memeriksa gambar itu lalu menyalinnya
-apa adanya ke $MAKEFUN_OUTPUT_DIR/entry.png.
-
-Hanya pustaka standar Python, tanpa jaringan, tanpa acak: dua kali jalan
-menghasilkan byte yang persis sama.
+Gambar sudah dirender sebelumnya dan tersimpan sebagai entry.png di folder
+yang sama dengan skrip ini. Tugas skrip ini hanya: periksa gambar itu masih
+utuh, lalu letakkan salinan byte-demi-byte di folder output make.fun.
+Tidak ada library luar, hanya modul bawaan Python.
 """
 
+import hashlib
 import os
-import struct
+import shutil
 import sys
 
-EXPECTED_WIDTH = 1024
-EXPECTED_HEIGHT = 1024
-MAX_BYTES = 1 << 20
-JPEG_START = b"\xff\xd8"
-JPEG_END = b"\xff\xd9"
+NAMA_GAMBAR = "entry.png"
+BATAS_BYTE = 1024 * 1024  # 1 MiB
 
 
-def fail(reason):
-    print("error: " + reason, file=sys.stderr)
+def gagal(pesan):
+    """Cetak pesan kesalahan ke stderr lalu berhenti dengan kode 1."""
+    print("kesalahan: " + pesan, file=sys.stderr)
     raise SystemExit(1)
 
 
-def jpeg_size(data):
-    """Baca lebar dan tinggi dari segmen SOF pertama di JPEG."""
-    offset = 2
-    while offset + 9 <= len(data):
-        if data[offset] != 0xFF:
-            fail("marker rusak di offset %d" % offset)
-        marker = data[offset + 1]
-        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
-            offset += 2
-            continue
-        length = struct.unpack(">H", data[offset + 2:offset + 4])[0]
-        if length < 2:
-            fail("panjang segmen rusak di offset %d" % offset)
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            height, width = struct.unpack(">HH", data[offset + 5:offset + 9])
-            return width, height
-        offset += 2 + length
-    fail("segmen SOF tidak ditemukan")
+def folder_skrip():
+    """Folder tempat skrip ini disimpan."""
+    return os.path.dirname(os.path.abspath(__file__))
 
 
-def main():
-    folder = os.path.dirname(os.path.abspath(__file__))
-    source_path = os.path.join(folder, "entry.png")
-    try:
-        with open(source_path, "rb") as handle:
-            blob = handle.read()
-    except OSError as exc:
-        fail("tidak bisa membaca entry.png: %s" % exc)
-    if len(blob) > MAX_BYTES:
-        fail("entry.png %d byte, melebihi batas 1 MiB" % len(blob))
-    if not blob.startswith(JPEG_START) or not blob.endswith(JPEG_END):
-        fail("entry.png bukan JPEG yang utuh")
-    width, height = jpeg_size(blob)
-    if (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
-        fail("entry.png %dx%d, harusnya %dx%d"
-             % (width, height, EXPECTED_WIDTH, EXPECTED_HEIGHT))
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    try:
-        os.makedirs(out_dir, exist_ok=True)
-    except OSError as exc:
-        fail("tidak bisa membuat folder output: %s" % exc)
-    target_path = os.path.join(out_dir, "entry.png")
-    try:
-        with open(target_path, "wb") as handle:
-            handle.write(blob)
-        os.chmod(target_path, 0o644)
-    except OSError as exc:
-        fail("tidak bisa menulis output: %s" % exc)
-    try:
-        with open(target_path, "rb") as handle:
-            written = handle.read()
-    except OSError as exc:
-        fail("tidak bisa membaca kembali output: %s" % exc)
-    if written != blob:
-        fail("byte output berbeda dari entry.png")
-    print("wrote %s (%d bytes, %dx%d)"
-          % (target_path, len(blob), width, height))
+def baca_gambar(jalur):
+    """Baca gambar dan pastikan isinya JPEG yang lengkap."""
+    if not os.path.isfile(jalur):
+        gagal("gambar tidak ditemukan: " + jalur)
+    ukuran = os.path.getsize(jalur)
+    if ukuran == 0:
+        gagal("gambar kosong: " + jalur)
+    if ukuran > BATAS_BYTE:
+        gagal("gambar %d byte, melebihi batas %d byte" % (ukuran, BATAS_BYTE))
+    with open(jalur, "rb") as berkas:
+        isi = berkas.read()
+    if len(isi) < 4 or isi[0] != 0xFF or isi[1] != 0xD8:
+        gagal("gambar bukan JPEG (penanda awal tidak cocok)")
+    if isi[-2] != 0xFF or isi[-1] != 0xD9:
+        gagal("gambar JPEG tidak lengkap (penanda akhir hilang)")
+    return isi
+
+
+def folder_output():
+    """Folder tujuan: dari env MAKEFUN_OUTPUT_DIR, kalau tidak ada pakai /output."""
+    tujuan = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    os.makedirs(tujuan, exist_ok=True)
+    return tujuan
+
+
+def utama():
+    sumber = os.path.join(folder_skrip(), NAMA_GAMBAR)
+    isi = baca_gambar(sumber)
+    tujuan = os.path.join(folder_output(), NAMA_GAMBAR)
+    with open(tujuan, "wb") as berkas:
+        berkas.write(isi)
+    os.chmod(tujuan, 0o644)
+    with open(tujuan, "rb") as berkas:
+        tersalin = berkas.read()
+    if tersalin != isi:
+        gagal("salinan di output tidak sama dengan gambar sumber")
+    sidik = hashlib.sha256(isi).hexdigest()
+    print("disalin: %s (%d byte, sha256 %s)" % (tujuan, len(isi), sidik))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(utama())
